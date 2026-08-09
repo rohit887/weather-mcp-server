@@ -1,10 +1,11 @@
 # Weather MCP Server + Agent (Day 3)
 
 A [FastMCP](https://github.com/jlowin/fastmcp) server exposing weather tools,
-deployed as a **Databricks App**, wired to a **Databricks Agent Bricks** agent
-that answers natural-language weather questions and makes simple recommendations.
-Follows the Day 3 `databricks-lakebase-app-day-3` reference pattern: an MCP
-server plus a thin adapter module, with an optional dashboard app alongside.
+deployed as a **Databricks App**, wired to a **Databricks agent** (created from
+the AI Playground and deployed with a chat interface) that answers
+natural-language weather questions and makes simple recommendations. Follows the
+Day 3 `databricks-lakebase-app-day-3` reference pattern: an MCP server plus a
+thin adapter module.
 
 ## Weather API and auth
 
@@ -15,24 +16,23 @@ management. Global coverage, one call for current + daily forecast, no grid-hop.
 Because Open-Meteo is keyless, **no weather API secret is stored** — the
 "store the key as a Databricks secret" requirement does not apply to it. The
 only secret in play is the Lakebase Postgres connection URL used by the
-persistence tools and the dashboard.
+persistence tools, stored in a Databricks secret (never committed to the repo).
 
 ## Architecture
 
 ```
-Agent Bricks agent ──> AI Gateway (MCP) ──> mcp-weather App ──> Open-Meteo API
-                                                   │
-                                                   └──> Lakebase (Postgres)
-                                                              ▲
-                        weather-dashboard App ───────────────┘  (reads audit log)
+Databricks agent (chat) ──> AI Gateway (MCP) ──> mcp-weather-server App ──> Open-Meteo API
+                                                          │
+                                                          └──> Lakebase (Postgres)
 ```
 
-Two Databricks Apps:
+One Databricks App hosts the MCP server:
 
 | App | Folder | Role |
 |---|---|---|
-| `mcp-weather` | `mcp_server/` | FastMCP server, streamable-HTTP, serves `/mcp` |
-| `weather-dashboard` | `dashboard/` | Flask app showing recent agent tool calls |
+| `mcp-weather-server` | `mcp_server/` | FastMCP server, streamable-HTTP, serves `/mcp` |
+
+MCP endpoint: `https://mcp-weather-server-7474660501957387.aws.databricksapps.com/mcp`
 
 **The adapter/server split.** MCP tool functions are thin wrappers only. All
 HTTP + parsing lives in `weather_client.py`; all SQL lives in `lakebase.py`.
@@ -50,19 +50,16 @@ mcp_server/
 ├── weather_client.py           # Open-Meteo adapter (all HTTP + parsing)
 ├── lakebase.py                 # Postgres helper: run_query / run_write / log_query
 ├── schema_saved_locations.sql  # DDL + grants (run manually)
-└── schema_weather_queries.sql  # DDL + grants for the dashboard audit log
-dashboard/
-├── app.yaml
-├── requirements.txt
-├── app.py                      # Flask read-only dashboard
-├── lakebase.py                 # read helper (self-contained)
-└── templates/index.html
+├── schema_weather_queries.sql  # DDL + grants for the optional audit log
+└── verify_setup.py             # notebook: pre-flight secret/DB/adapter checks
+snapshots/                      # agent tool-call screenshots (see Demonstration)
 README.md
 ```
 
 ## Tools
 
-Required three plus persistence, a composite, and a health check:
+The required three (current, forecast, derived judgment) plus saved-location
+persistence, a composite, and a health check:
 
 | Tool | Signature | Purpose |
 |---|---|---|
@@ -114,8 +111,8 @@ back to the service principal.
    databricks secrets put-secret database lakebase-url-day3 \
      --string-value 'postgresql://student-3:<PASSWORD>@<HOST>:5432/databricks_postgres?sslmode=require'
    ```
-3. Run `mcp_server/schema_saved_locations.sql` and `mcp_server/schema_weather_queries.sql`
-   in the SQL editor (they include the grants).
+3. Run `mcp_server/schema_saved_locations.sql` (and optionally
+   `mcp_server/schema_weather_queries.sql`) in the SQL editor — they include the grants.
 4. Ensure the scope ACL grants the `users` group READ:
    ```bash
    databricks secrets put-acl database users READ
@@ -123,7 +120,7 @@ back to the service principal.
 
 ### 2. Test the adapter as plain functions first
 
-Before deploying, in a notebook:
+Before deploying, run `mcp_server/verify_setup.py` as a notebook, or:
 ```python
 from weather_client import resolve_location, get_current, get_daily_forecast
 print(resolve_location("Chicago"))
@@ -133,28 +130,25 @@ print(resolve_location("Xyzzyville"))   # -> {"error": ...}
 ```
 Clean dicts here mean the MCP layer is a thin wrapper over working code.
 
-### 3. Deploy the apps
+### 3. Deploy the app
 
-Compute → Apps → Create app → Custom.
-- Name the MCP app **starting with `mcp-`** (e.g. `mcp-weather`) so it is
-  recognised as an MCP server; point its source at `mcp_server/`.
-- Deploy the dashboard from `dashboard/` (any name, e.g. `weather-dashboard`).
-
-The MCP endpoint is `https://<mcp-app-url>/mcp`. Hit `health_check` first to
-confirm the secret + DB path before touching the agent.
+Compute → Apps → Create app → Custom. Name it **starting with `mcp-`** (e.g.
+`mcp-weather-server`) so it is recognised as an MCP server; point its source at
+`mcp_server/`. The MCP endpoint is `https://<app-url>/mcp`. Hit `health_check`
+first to confirm the secret + DB path before touching the agent.
 
 ### 4. Register the MCP server
 
-AI Gateway → MCPs → Add MCP. Paste the app URL as a streamable-HTTP endpoint,
-name it `weather-tools`, save. Databricks should introspect and list the tools.
-If it lists **zero**, the transport is wrong — the server must run
+AI Gateway → MCPs → Add MCP. Paste the app URL as a streamable-HTTP endpoint and
+save. Databricks introspects the server. (For Databricks-App-hosted servers the
+console shows *"Tools list coming soon"* — the tools are still served; confirm by
+calling them from the Playground.) The transport must be
 `mcp.run(transport="http", ...)`, not stdio.
 
 ### 5. Build the agent
 
-Agent Bricks → Create agent → Custom LLM → add the `weather-tools` MCP server.
-(If Agent Bricks is unavailable on Free Edition, use the **AI Playground** with
-the registered MCP server instead — same tool-calling traces.)
+From the registered MCP server, click **Try in Playground**, add the system
+prompt below, then use **Create agent** to deploy it with a chat interface.
 
 **System prompt:**
 
@@ -176,20 +170,54 @@ the registered MCP server instead — same tool-calling traces.)
 
 ## Demonstration
 
-_Paste the agent's actual responses and tool-call screenshots here after
-testing. Capture the tool call **with its arguments**, not just the final
-answer — the trace is what's graded._
+Five natural-language questions run against the agent, each showing the tool
+call **with its arguments** and the returned JSON. Model: Llama 4 Maverick.
 
-| # | Question | Expected tool |
-|---|---|---|
-| 1 | "What's the weather in Chicago right now?" | `get_current_weather` |
-| 2 | "What's the forecast for Austin over the next 3 days?" | `get_forecast` |
-| 3 | "Should I bring an umbrella to Seattle tomorrow?" | `assess_outdoor_conditions` |
-| 4 | "Save Vancouver to my locations, then check them all" | `add_saved_location` → `check_saved_locations` |
-| 5 | "What's the weather in Xyzzyville?" (bad location) | clean error, no stack trace |
+The agent is deployed as its own Databricks App with a chat interface
+(`agent-weather-…databricksapps.com`) — here answering an umbrella question by
+calling `assess_outdoor_conditions` and explaining the factors:
 
-## Dashboard
+![Deployed agent chat interface](snapshots/agent-app-snapshot.png)
 
-`weather-dashboard` reads the `weather_queries` audit table that the MCP server
-writes to (best-effort — logging never breaks a weather tool) and lists the
-most recent tool calls with their arguments, verdicts, and summaries.
+### 1. Current conditions → `get_current_weather`
+*"What's the weather in Chicago right now?"* → calls `get_current_weather({"location": "Chicago"})`,
+returns 26.7 °C, 58 % humidity, 8.7 km/h, overcast.
+
+![Chicago current weather](snapshots/query2.png)
+
+### 2. Forecast → `get_forecast`
+*"What's the forecast for Austin over the next 3 days?"* → calls
+`get_forecast({"location": "Austin", "days": 3})`, returns a 3-day daily forecast.
+
+![Austin 3-day forecast](snapshots/query1.png)
+
+### 3. Derived judgment → `assess_outdoor_conditions`
+*"Should I bring an umbrella to Seattle tomorrow?"* → calls
+`assess_outdoor_conditions({"location": "Seattle", "day_offset": 1})`, returns
+`verdict: "good"` with factors and metrics; the agent explains the 2 % rain
+chance rather than just asserting.
+
+![Seattle umbrella assessment](snapshots/query3.png)
+
+### 4. Write + composite chain → `add_saved_location` → `check_saved_locations`
+*"Save Vancouver to my locations, then check them all"* → the agent chains a
+write (`add_saved_location({"location": "Vancouver"})` → *Saved 'Vancouver'*)
+followed by the composite `check_saved_locations()` on its own.
+
+![Save + check saved locations](snapshots/query4.png)
+
+### 5. Clean error handling → bad location
+*"What's the weather in Xyzzyville?"* → the tool returns a clean error status
+(no stack trace) and the agent asks the user to clarify the location instead of
+guessing.
+
+![Bad location clean error](snapshots/query5.png)
+
+## Notes
+
+- **No secrets in the repo.** Open-Meteo is keyless; the Lakebase URL lives only
+  in the Databricks secret scope `database` / key `lakebase-url-day3`.
+- **Audit log (optional).** The MCP server writes a best-effort row to a
+  `weather_queries` table per tool call (logging never breaks a weather tool). A
+  small dashboard app to visualize it was prototyped but not shipped, as it is an
+  optional stretch beyond the assignment's requirements.
