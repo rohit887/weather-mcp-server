@@ -7,6 +7,18 @@ natural-language weather questions and makes simple recommendations. Follows the
 Day 3 `databricks-lakebase-app-day-3` reference pattern: an MCP server plus a
 thin adapter module.
 
+## Links
+
+| Resource | URL |
+|---|---|
+| GitHub repo | https://github.com/rohit887/weather-mcp-server |
+| Agent (chat interface) | https://agent-weather-7474660501957387.aws.databricksapps.com/ |
+| MCP server app | https://mcp-weather-server-7474660501957387.aws.databricksapps.com/ |
+| MCP endpoint | https://mcp-weather-server-7474660501957387.aws.databricksapps.com/mcp |
+
+> Databricks Apps auto-stop after inactivity; if a URL is unresponsive, redeploy
+> the app. The screenshots in `snapshots/` are the durable evidence.
+
 ## Weather API and auth
 
 **Open-Meteo** (`open-meteo.com`) — chosen because it needs **no API key and no
