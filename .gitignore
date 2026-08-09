@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# Virtual envs
+.venv/
+venv/
+env/
+
+# Never commit secrets or local env
+.env
+.env.*
+*.secret
+secrets.*
+.databricks/
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/

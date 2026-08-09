@@ -1,0 +1,14 @@
+command:
+  - "python"
+  - "weather_mcp_server.py"
+resources:
+  - name: requirements
+    source:
+      path: ./requirements.txt
+env:
+  # Scope and key NAMES only — never secret values. The connection URL lives in
+  # the Databricks secret scope and is fetched in code via the SDK.
+  - name: LAKEBASE_SECRET_SCOPE
+    value: "database"
+  - name: LAKEBASE_SECRET_KEY
+    value: "lakebase-url-day3"

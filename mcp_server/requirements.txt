@@ -1,0 +1,4 @@
+fastmcp
+requests
+psycopg2-binary
+databricks-sdk>=0.125.0
